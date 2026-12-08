@@ -92,6 +92,12 @@ table.res .n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowr
 .path{font-size:13px;color:var(--mut)}
 .pill{display:inline-block;font-size:12px;padding:1px 8px;border-radius:99px;background:var(--bg);border:1px solid var(--line)}
 .bidbox{display:flex;gap:10px}.bidbox input{flex:1}.bidbox button{flex:none}
+#menu{position:fixed;inset:0;z-index:25;display:none;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.45)}
+#menu.on{display:flex}
+#menu .sheet{background:var(--paper);width:min(520px,100%);border-radius:18px 18px 0 0;padding:20px 18px max(20px,env(safe-area-inset-bottom));display:grid;gap:10px}
+#menu .sheet p{margin:0 0 4px}
+button.warn{background:var(--bad);border-color:var(--bad);color:#fff}
+.menuBtn{position:fixed;top:max(12px,env(safe-area-inset-top));right:12px;z-index:4}
 @media(prefers-reduced-motion:reduce){#load{transition:none}}
 </style>
 </head>
@@ -99,6 +105,7 @@ table.res .n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowr
 <div id="load"></div>
 <div id="count"><div><b id="countN">3</b><p class="mut">Gleich geht's los …</p></div></div>
 <div id="toast"></div>
+<div id="menu" role="dialog" aria-modal="true" aria-label="Spielmenü"><div class="sheet" id="menuSheet"></div></div>
 
 <section class="screen on" id="s-home"><div class="wrap">
   <div class="hero">
@@ -146,9 +153,9 @@ table.res .n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowr
   <p class="tiny"><a href="#" id="bLeave" style="color:var(--mut)">Raum verlassen</a></p>
 </div></section>
 
-<section class="screen" id="s-loading"><div class="wrap"><h2>Seiten werden ausgelost …</h2><p class="mut">Jeder bekommt eine zufällige Startseite und einen eigenen Zielbegriff.</p></div></section>
+<section class="screen" id="s-loading"><button class="ghost small menuBtn" data-menu>Menü</button><div class="wrap"><h2>Seiten werden ausgelost …</h2><p class="mut">Jeder bekommt eine zufällige Startseite und einen eigenen Zielbegriff.</p></div></section>
 
-<section class="screen" id="s-bid"><div class="wrap">
+<section class="screen" id="s-bid"><button class="ghost small menuBtn" data-menu>Menü</button><div class="wrap">
   <h2>Klick-Bait: Ansagen</h2>
   <div class="card" id="bMine"></div>
   <div id="bAsk"></div>
@@ -161,7 +168,7 @@ table.res .n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowr
       <div class="goal">Ziel: <b id="pGoal" class="hl"></b></div>
       <div class="stat"><b id="pClicks">0</b><span id="pClicksL">Klicks</span></div>
       <div class="stat"><b id="pTime">0:00</b><span>Zeit</span></div>
-      <button class="ghost small" id="bGive" style="flex:none">Aufgeben</button>
+      <button class="ghost small" id="bMenuPlay" style="flex:none">Menü</button>
     </div>
     <div id="others"></div>
     <div id="crumbs"></div>
@@ -169,10 +176,10 @@ table.res .n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowr
   <div id="article"></div>
 </section>
 
-<section class="screen" id="s-wait"><div class="wrap"><h2 id="wTitle">Geschafft!</h2><p id="wText" class="mut"></p><div class="card"><ul class="plist" id="wList"></ul></div>
+<section class="screen" id="s-wait"><button class="ghost small menuBtn" data-menu>Menü</button><div class="wrap"><h2 id="wTitle">Geschafft!</h2><p id="wText" class="mut"></p><div class="card"><ul class="plist" id="wList"></ul></div>
   <button class="ghost" id="bEnd" style="width:100%">Runde für alle beenden</button></div></section>
 
-<section class="screen" id="s-res"><div class="wrap">
+<section class="screen" id="s-res"><button class="ghost small menuBtn" data-menu>Menü</button><div class="wrap">
   <h2 id="rTitle">Ergebnis</h2>
   <div class="card" style="overflow-x:auto"><table class="res" id="rTable"></table></div>
   <div class="card"><h3>Gesamtstand</h3><ul class="plist" id="rTotal"></ul></div>
@@ -277,6 +284,7 @@ function joinRoom(code){
       if(m.t==='state'){S.room=m.room;store('ww-last',code);render()}
       else if(m.t==='err'){toast(m.msg);leave(false)}
       else if(m.t==='toast')toast(m.msg);
+      else if(m.t==='closed'){S.room=null;toast('Der Gastgeber hat das Spiel beendet');leave(false)}
     });
     c.on('close',()=>{if(S.room){toast('Verbindung zum Gastgeber verloren');leave(false)}});
   });
@@ -285,6 +293,7 @@ function joinRoom(code){
 function leave(notify=true){
   try{S.peer?.destroy()}catch(e){}
   Object.assign(S,{peer:null,isHost:false,me:null,conns:{},hostConn:null,room:null});local=null;
+  clearInterval(timerT);$('count').classList.remove('on');closeMenu();
   $('bHost').disabled=false;$('bJoin').disabled=false;show('s-home');
 }
 function broadcast(){
@@ -352,6 +361,14 @@ function hostDrop(id){
   if(R.phase==='bidding'){const r=R.round;if(r.order[r.turn%r.order.length]===id){if(r.lowId!=null)r.passes++;nextBidder();return}
     if(r.lowId!=null&&r.passes>=r.order.filter(x=>P(x)?.on).length-1){go();return}}
   if(R.phase==='playing')checkEnd();else broadcast();
+}
+function abortRound(){
+  const R=S.room;if(!S.isHost||!R)return;
+  R.phase='lobby';R.round=null;toAll({t:'toast',msg:'Der Gastgeber hat die Runde abgebrochen'});broadcast();
+}
+function quit(){
+  if(S.isHost){toAll({t:'closed'});setTimeout(()=>leave(),300)}
+  else leave();
 }
 async function startRound(){
   const R=S.room;R.phase='loading';R.round=null;broadcast();
@@ -441,7 +458,7 @@ $('article').addEventListener('click',e=>{
   if(norm(t)===norm(local.cur)){return}
   openArticle(t,true);
 });
-window.addEventListener('popstate',()=>{if(S.room?.phase==='playing'&&local&&!local.done){history.pushState({ww:1},'');toast('Zurück gibt es nicht, nur Links!')}});
+window.addEventListener('popstate',()=>{if(S.room?.phase==='playing'&&local&&!local.done){history.pushState({ww:1},'');toast('Zurück gibt es nicht, nur Links!');openMenu()}});
 
 function drawBar(){
   if(!local||!S.room?.round)return;
@@ -463,6 +480,7 @@ function modeSel(el){el.querySelectorAll('button').forEach(b=>b.classList.toggle
 function render(){
   const R=S.room;if(!R)return;
   const host=S.isHost;
+  if(R.phase!=='playing'&&R.phase!=='results'&&local){local=null;clearInterval(timerT);$('count').classList.remove('on')}
   if(R.phase==='lobby'){
     show('s-lobby');$('lCode').textContent=R.code;
     $('lCount').textContent='('+R.players.length+'/4)';
@@ -533,16 +551,34 @@ if(qp)$('joinCode').value=qp.toUpperCase();
 $('bHost').onclick=hostRoom;
 $('bJoin').onclick=()=>joinRoom($('joinCode').value);
 $('joinCode').addEventListener('keydown',e=>{if(e.key==='Enter')joinRoom($('joinCode').value)});
-$('bLeave').onclick=e=>{e.preventDefault();leave()};
+$('bLeave').onclick=e=>{e.preventDefault();quit()};
 for(const seg of[$('modeSeg'),$('modeSeg2')])seg.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||!S.isHost)return;S.room.mode=b.dataset.m;broadcast()});
 $('bStart').onclick=startRound;$('bNext').onclick=startRound;
 $('bEnd').onclick=()=>{if(S.isHost&&S.room.phase==='playing')checkEnd(true)};
-$('bGive').onclick=()=>{
-  if(!local||local.done)return;
-  if($('bGive').dataset.sure!=='1'){$('bGive').dataset.sure='1';$('bGive').textContent='Sicher?';setTimeout(()=>{$('bGive').dataset.sure='';$('bGive').textContent='Aufgeben'},3000);return}
-  $('bGive').dataset.sure='';$('bGive').textContent='Aufgeben';
-  send({t:'give',path:local.path,clicks:local.clicks,time:Date.now()-local.t0});
-};
+function giveUp(){if(!local||local.done)return;send({t:'give',path:local.path,clicks:local.clicks,time:Date.now()-local.t0})}
+function closeMenu(){$('menu').classList.remove('on')}
+function openMenu(){
+  const R=S.room;if(!R)return;
+  const ph=R.phase,host=S.isHost;
+  const canGive=ph==='playing'&&local&&!local.done&&!R.round?.prog?.[S.me]?.gave&&R.round?.assign?.[S.me];
+  const canAbort=host&&['loading','bidding','playing'].includes(ph);
+  const items=[];
+  if(canGive)items.push(['give','ghost','Aufgeben','Du bist raus aus dieser Runde und schaust den anderen zu.']);
+  if(canAbort)items.push(['abort','ghost','Runde für alle abbrechen','Alle gehen zurück in den Warteraum, die Runde zählt nicht.']);
+  items.push(['leave','warn',host?'Raum schließen':'Spiel verlassen',host?'Das Spiel endet für alle Mitspieler.':'Du verlässt den Raum. Mit dem Code kannst du wieder beitreten.']);
+  $('menuSheet').innerHTML='<h3>Menü</h3>'+items.map(([k,c,l,d])=>`<button class="${c}" data-k="${k}">${l}</button><p class="tiny mut">${d}</p>`).join('')+'<button class="ghost" data-k="close">Weiterspielen</button>';
+  $('menu').classList.add('on');
+}
+$('menu').addEventListener('click',e=>{
+  if(e.target===$('menu')){closeMenu();return}
+  const k=e.target.closest('button')?.dataset.k;if(!k)return;closeMenu();
+  if(k==='give')giveUp();
+  else if(k==='abort')abortRound();
+  else if(k==='leave')quit();
+});
+document.addEventListener('click',e=>{if(e.target.closest('[data-menu]'))openMenu()});
+$('bMenuPlay').onclick=openMenu;
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu()});
 $('bShare').onclick=async()=>{
   const url=location.origin+location.pathname+'?raum='+S.room.code;
   const text='Spiel mit bei Wiki-Wizard! Raum-Code: '+S.room.code;
